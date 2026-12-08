@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace chrisjenkinson\DynamoDbReadModel;
 
 use AsyncAws\DynamoDb\DynamoDbClient;
-use Broadway\ReadModel\Repository;
 use Broadway\ReadModel\RepositoryFactory;
 use Broadway\Serializer\Serializer;
 
@@ -19,7 +18,7 @@ final class DynamoDbRepositoryFactory implements RepositoryFactory, DeferredRepo
     ) {
     }
 
-    public function create(string $name, string $class): Repository
+    public function create(string $name, string $class): DynamoDbRepository
     {
         return new DynamoDbRepository($this->createStorage($name, $class), new ReadModelFieldMatcher());
     }

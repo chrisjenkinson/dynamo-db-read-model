@@ -16,6 +16,7 @@ use AsyncAws\DynamoDb\ValueObject\AttributeDefinition;
 use AsyncAws\DynamoDb\ValueObject\AttributeValue;
 use AsyncAws\DynamoDb\ValueObject\KeysAndAttributes;
 use AsyncAws\DynamoDb\ValueObject\KeySchemaElement;
+use InvalidArgumentException;
 
 final class InputBuilder
 {
@@ -79,23 +80,23 @@ final class InputBuilder
         ]);
     }
 
-    public function buildGetItemInput(string $table, string $name, string $id): GetItemInput
+    public function buildGetItemInput(string $table, string $name, string $id, bool $consistentRead = false): GetItemInput
     {
+        $names = [
+            '#Data' => 'Data',
+        ];
+        if ($consistentRead) {
+            $names['#Id'] = 'Id';
+        }
+
         return new GetItemInput([
-            'TableName' => $table,
-            'Key'       => [
-                'Name' => new AttributeValue([
-                    'S' => $name,
-                ]),
-                'Id' => new AttributeValue([
-                    'S' => $id,
-                ]),
-            ],
-            'ProjectionExpression'     => '#Data',
-            'ExpressionAttributeNames' => [
-                '#Data' => 'Data',
-            ],
-        ]);
+            'TableName'                => $table,
+            'Key'                      => $this->key($name, $id),
+            'ProjectionExpression'     => $consistentRead ? '#Id, #Data' : '#Data',
+            'ExpressionAttributeNames' => $names,
+        ] + ($consistentRead ? [
+            'ConsistentRead' => true,
+        ] : []));
     }
 
     /**
@@ -147,6 +148,44 @@ final class InputBuilder
                 ]),
             ],
         ]);
+    }
+
+    public function buildPageQueryInput(string $table, string $name, ?string $after, int $limit, bool $consistentRead): QueryInput
+    {
+        if ($limit < 1) {
+            throw new InvalidArgumentException('A read-model page requires a positive limit.');
+        }
+
+        $input = $this->buildQueryInput($table, $name);
+        $input->setLimit($limit);
+        $input->setProjectionExpression('#Id, #Data');
+        $input->setExpressionAttributeNames($input->getExpressionAttributeNames() + [
+            '#Id'   => 'Id',
+            '#Data' => 'Data',
+        ]);
+        if ($consistentRead) {
+            $input->setConsistentRead(true);
+        }
+        if (null !== $after) {
+            $input->setExclusiveStartKey($this->key($name, $after));
+        }
+
+        return $input;
+    }
+
+    /**
+     * @return array{Name: AttributeValue, Id: AttributeValue}
+     */
+    private function key(string $name, string $id): array
+    {
+        return [
+            'Name' => new AttributeValue([
+                'S' => $name,
+            ]),
+            'Id' => new AttributeValue([
+                'S' => $id,
+            ]),
+        ];
     }
 
     public function buildDeleteItemInput(string $table, string $name, string $id): DeleteItemInput

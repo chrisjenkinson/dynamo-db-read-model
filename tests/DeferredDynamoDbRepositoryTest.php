@@ -57,7 +57,6 @@ final class DeferredDynamoDbRepositoryTest extends TestCase
             new ReadModelSnapshotStore()
         );
 
-        self::assertNotInstanceOf(FlushableRepository::class, $factory->create('name', RepositoryTestReadModel::class));
         self::assertInstanceOf(DeferredRepositoryFactory::class, $factory);
         self::assertInstanceOf(FlushableRepository::class, $factory->createDeferred('name', RepositoryTestReadModel::class));
     }

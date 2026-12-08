@@ -25,6 +25,16 @@ final class DynamoDbRepository implements Repository
         return $this->storage->find(RepositoryId::normalize($id));
     }
 
+    public function findConsistently(string $id): ?Identifiable
+    {
+        return $this->storage->find($id, consistentRead: true);
+    }
+
+    public function findPage(?string $after, int $limit, bool $consistentRead = false): ReadModelPage
+    {
+        return $this->storage->findPage($after, $limit, $consistentRead);
+    }
+
     /**
      * @param array<string, mixed> $fields
      */

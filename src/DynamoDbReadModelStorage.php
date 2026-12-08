@@ -85,9 +85,9 @@ final class DynamoDbReadModelStorage
         $this->snapshots->remember($snapshot);
     }
 
-    public function find(string $id): ?Identifiable
+    public function find(string $id, bool $consistentRead = false): ?Identifiable
     {
-        $result = $this->client->getItem($this->inputBuilder->buildGetItemInput($this->table, $this->name, $id));
+        $result = $this->client->getItem($this->inputBuilder->buildGetItemInput($this->table, $this->name, $id, $consistentRead));
 
         $item = $result->getItem();
 
@@ -95,7 +95,7 @@ final class DynamoDbReadModelStorage
             return null;
         }
 
-        $encodedData = $item['Data']->getS();
+        $encodedData = ($item['Data'] ?? null)?->getS();
 
         if (!is_string($encodedData)) {
             throw new UnexpectedEncodedData('Data', 'string', $encodedData);
@@ -142,7 +142,7 @@ final class DynamoDbReadModelStorage
                 }
 
                 foreach ($responseItems as $item) {
-                    $model                       = $this->modelFromBatchItem($item);
+                    $model                       = $this->modelFromItem($item);
                     $modelsById[$model->getId()] = $model;
                 }
 
@@ -175,6 +175,27 @@ final class DynamoDbReadModelStorage
         }
 
         return $models;
+    }
+
+    public function findPage(?string $after, int $limit, bool $consistentRead): ReadModelPage
+    {
+        $result = $this->client->query($this->inputBuilder->buildPageQueryInput($this->table, $this->name, $after, $limit, $consistentRead));
+        $models = [];
+        foreach ($result->getItems(true) as $item) {
+            $models[] = $this->modelFromItem($item);
+        }
+
+        $key = $result->getLastEvaluatedKey();
+        if ([] === $key) {
+            return new ReadModelPage($models, null);
+        }
+
+        $next = ($key['Id'] ?? null)?->getS();
+        if (!is_string($next)) {
+            throw new UnexpectedEncodedData('LastEvaluatedKey.Id', 'string', $next);
+        }
+
+        return new ReadModelPage($models, $next);
     }
 
     /**
@@ -229,7 +250,7 @@ final class DynamoDbReadModelStorage
     /**
      * @param array<string, \AsyncAws\DynamoDb\ValueObject\AttributeValue> $item
      */
-    private function modelFromBatchItem(array $item): Identifiable
+    private function modelFromItem(array $item): Identifiable
     {
         $observedId = ($item['Id'] ?? null)?->getS();
 
