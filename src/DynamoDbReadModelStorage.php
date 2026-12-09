@@ -107,6 +107,18 @@ final class DynamoDbReadModelStorage
         return $this->inputBuilder->buildTransactionDelete($this->table, $this->name, $id);
     }
 
+    /**
+     * @internal
+     *
+     * @param list<string> $ids
+     *
+     * @return Closure(): void
+     */
+    public function suspendWriteSuppression(array $ids): Closure
+    {
+        return $this->snapshots->suspendWriteSuppression($this->table, $this->name, $this->class, $ids);
+    }
+
     public function find(string $id): ?Identifiable
     {
         $result = $this->client->getItem($this->inputBuilder->buildGetItemInput($this->table, $this->name, $id));

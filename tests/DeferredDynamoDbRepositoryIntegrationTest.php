@@ -132,6 +132,7 @@ final class DeferredDynamoDbRepositoryIntegrationTest extends TestCase
                 'S' => 'event',
             ]),
         ];
+        self::assertEquals($removed, $immediate->find('removed'));
 
         try {
             $client->transactWriteItems([
@@ -177,6 +178,9 @@ final class DeferredDynamoDbRepositoryIntegrationTest extends TestCase
         ])->getItem());
         self::assertEquals($new, $reader->find('changed'));
         self::assertNull($reader->find('removed'));
+
+        $immediate->save($removed);
+        self::assertEquals($removed, $reader->find('removed'));
         $batch->confirmCommitted();
         self::assertSame([], $deferred->pendingOperations());
 
@@ -184,6 +188,22 @@ final class DeferredDynamoDbRepositoryIntegrationTest extends TestCase
         $immediate->save($removed);
         self::assertEquals($old, $reader->find('changed'));
         self::assertEquals($removed, $reader->find('removed'));
+    }
+
+    public function test_confirmation_keeps_the_managed_instance_of_the_committed_save(): void
+    {
+        $deferred = $this->createFactory()->createDeferred(self::REPOSITORY_NAME, RepositoryTestReadModel::class);
+        $deferred->save(new RepositoryTestReadModel('saved', 'new state', 'foo', []));
+        $managed = $deferred->find('saved');
+        self::assertInstanceOf(RepositoryTestReadModel::class, $managed);
+        $batch = $deferred->prepareTransaction();
+
+        $this->createClient()->transactWriteItems([
+            'TransactItems' => $batch->actions(),
+        ])->resolve();
+        $batch->confirmCommitted();
+
+        self::assertSame($managed, $deferred->find('saved'));
     }
 
     public function test_confirmation_preserves_a_new_save_and_a_restaged_removal_for_the_same_ids(): void

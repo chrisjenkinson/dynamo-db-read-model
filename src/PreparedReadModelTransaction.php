@@ -13,12 +13,21 @@ final class PreparedReadModelTransaction
      * @internal Created by DeferredDynamoDbRepository::prepareTransaction().
      *
      * @param list<TransactWriteItem> $actions
-     * @param Closure(): void        $confirm
+     * @param Closure(bool): void    $finish
      */
     public function __construct(
         private readonly array $actions,
-        private ?Closure $confirm
+        private ?Closure $finish
     ) {
+    }
+
+    public function __destruct()
+    {
+        $this->finish(false);
+    }
+
+    private function __clone()
+    {
     }
 
     /**
@@ -31,11 +40,16 @@ final class PreparedReadModelTransaction
 
     public function confirmCommitted(): void
     {
-        $confirm       = $this->confirm;
-        $this->confirm = null;
+        $this->finish(true);
+    }
 
-        if (null !== $confirm) {
-            $confirm();
+    private function finish(bool $committed): void
+    {
+        $finish       = $this->finish;
+        $this->finish = null;
+
+        if (null !== $finish) {
+            $finish($committed);
         }
     }
 }

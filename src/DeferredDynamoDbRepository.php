@@ -196,39 +196,43 @@ final class DeferredDynamoDbRepository implements FlushableRepository
         $removals = $this->removed;
         $saves    = $this->dirty;
         $actions  = [];
+        $ids      = [];
 
         foreach ($removals as $id => $operation) {
             $actions[] = $this->storage->prepareTransactionRemove((string) $id);
+            $ids[]     = (string) $id;
         }
 
         foreach ($saves as $save) {
             $actions[] = $this->storage->prepareTransactionSave($save);
+            $ids[]     = $save->id;
         }
 
-        return new PreparedReadModelTransaction($actions, function () use ($removals, $saves): void {
+        $release = $this->storage->suspendWriteSuppression($ids);
+
+        return new PreparedReadModelTransaction($actions, function (bool $committed) use ($removals, $saves, $release): void {
+            $release();
+            if (!$committed) {
+                return;
+            }
+
             foreach ($removals as $id => $operation) {
                 if (($this->removed[$id] ?? null) === $operation) {
                     unset($this->removed[$id]);
                 }
-                $this->invalidateWrittenState((string) $id);
+                if (!isset($this->dirty[$id])) {
+                    unset($this->managed[$id]);
+                }
             }
 
             foreach ($saves as $id => $save) {
                 if (($this->dirty[$id] ?? null) === $save) {
                     unset($this->dirty[$id]);
+                } elseif (!isset($this->dirty[$id])) {
+                    unset($this->managed[$id]);
                 }
-                $this->invalidateWrittenState($save->id);
             }
         });
-    }
-
-    private function invalidateWrittenState(string $id): void
-    {
-        if (!isset($this->dirty[$id])) {
-            unset($this->managed[$id]);
-        }
-
-        $this->storage->invalidateSnapshot($id);
     }
 
     public function flush(): void
