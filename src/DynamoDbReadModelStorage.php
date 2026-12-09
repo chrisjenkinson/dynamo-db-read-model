@@ -145,7 +145,7 @@ final class DynamoDbReadModelStorage
             $input          = $this->inputBuilder->buildBatchGetItemInput($this->table, $this->name, $chunk);
             $outstandingIds = $chunk;
 
-            for ($attempt = 1; $attempt <= self::BATCH_ATTEMPTS; ++$attempt) {
+            for ($attempt = 1; ; ++$attempt) {
                 $result        = $this->client->batchGetItem($input);
                 $responseItems = $this->validateResponses($result->getResponses(), $outstandingIds);
 
@@ -172,7 +172,7 @@ final class DynamoDbReadModelStorage
                     break;
                 }
 
-                if (self::BATCH_ATTEMPTS === $attempt) {
+                if ($attempt >= self::BATCH_ATTEMPTS) {
                     throw new BatchGetRetriesExhausted(
                         $this->table,
                         $this->name,
