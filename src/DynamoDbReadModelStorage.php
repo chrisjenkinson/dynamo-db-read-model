@@ -6,6 +6,7 @@ namespace chrisjenkinson\DynamoDbReadModel;
 
 use AsyncAws\DynamoDb\DynamoDbClient;
 use AsyncAws\DynamoDb\ValueObject\KeysAndAttributes;
+use AsyncAws\DynamoDb\ValueObject\TransactWriteItem;
 use Broadway\ReadModel\Identifiable;
 use Broadway\Serializer\Serializer;
 use chrisjenkinson\DynamoDbReadModel\Exception\UnexpectedEncodedData;
@@ -83,6 +84,27 @@ final class DynamoDbReadModelStorage
         $this->client->putItem($putItemInput)
             ->resolve();
         $this->snapshots->remember($snapshot);
+    }
+
+    /**
+     * @internal
+     */
+    public function prepareTransactionSave(PreparedReadModelSave $save): TransactWriteItem
+    {
+        return $this->inputBuilder->buildTransactionPut(
+            $this->table,
+            $this->name,
+            $save->id,
+            $this->jsonEncoder->encode($save->serializedData)
+        );
+    }
+
+    /**
+     * @internal
+     */
+    public function prepareTransactionRemove(string $id): TransactWriteItem
+    {
+        return $this->inputBuilder->buildTransactionDelete($this->table, $this->name, $id);
     }
 
     public function find(string $id): ?Identifiable
@@ -213,6 +235,14 @@ final class DynamoDbReadModelStorage
     {
         $this->client->deleteItem($this->inputBuilder->buildDeleteItemInput($this->table, $this->name, $id))
             ->resolve();
+        $this->invalidateSnapshot($id);
+    }
+
+    /**
+     * @internal
+     */
+    public function invalidateSnapshot(string $id): void
+    {
         $this->snapshots->forget($this->table, $this->name, $this->class, $id);
     }
 

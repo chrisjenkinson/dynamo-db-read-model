@@ -195,8 +195,35 @@ seed, or console unit of work, and call `clear()` before reusing one across
 independent work. For long replays or seeds, use explicit `flush(); clear();`
 checkpoints when managed objects are no longer needed.
 
-This is a batching and performance boundary, not a DynamoDB transaction. A failed
+`flush()` remains a batching boundary, not a DynamoDB transaction. A failed
 flush can leave earlier operations persisted and later operations still pending.
+
+### Preparing Deferred Writes for a Transaction
+
+Use the concrete `DynamoDbRepositoryFactory` to create a deferred repository
+when you need `prepareTransaction()`. Stage typed saves and removals as usual,
+then export the pending writes without sending a DynamoDB request:
+
+```php
+$repository->save($model);
+$repository->remove($obsoleteId);
+$batch = $repository->prepareTransaction();
+
+// Include the batch in the same transaction as your other writes.
+$client->transactWriteItems([
+    'TransactItems' => [...$otherActions, ...$batch->actions()],
+])->resolve();
+$batch->confirmCommitted();
+```
+
+`actions()` returns Async AWS `TransactWriteItem` objects. The actions use
+the same keys and serialized data as `flush()`, with one action per pending id.
+Only call `confirmCommitted()` once DynamoDB has confirmed the transaction.
+Do not confirm a rejected or unconfirmed transaction. Acknowledgement clears
+the corresponding pending operations, invalidates local snapshots for the
+written items, and leaves newer staged changes pending. It does not write
+anything to DynamoDB. Do not submit overlapping batches or flush the same
+repository while a prepared transaction is in flight.
 
 Example AWS CLI setup:
 

@@ -24,7 +24,7 @@ final class DynamoDbRepositoryFactory implements RepositoryFactory, DeferredRepo
         return new DynamoDbRepository($this->createStorage($name, $class), new ReadModelFieldMatcher());
     }
 
-    public function createDeferred(string $name, string $class): FlushableRepository
+    public function createDeferred(string $name, string $class): DeferredDynamoDbRepository
     {
         return new DeferredDynamoDbRepository($this->createStorage($name, $class), new ReadModelFieldMatcher());
     }
