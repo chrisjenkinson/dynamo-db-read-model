@@ -195,8 +195,41 @@ seed, or console unit of work, and call `clear()` before reusing one across
 independent work. For long replays or seeds, use explicit `flush(); clear();`
 checkpoints when managed objects are no longer needed.
 
-This is a batching and performance boundary, not a DynamoDB transaction. A failed
+`flush()` remains a batching boundary, not a DynamoDB transaction. A failed
 flush can leave earlier operations persisted and later operations still pending.
+
+### Preparing Deferred Writes for a Transaction
+
+Use the concrete `DynamoDbRepositoryFactory` to create a deferred repository
+when you need `prepareTransaction()`. Stage typed saves and removals as usual,
+then export the pending writes without sending a DynamoDB request:
+
+```php
+$repository->save($model);
+$repository->remove($obsoleteId);
+$batch = $repository->prepareTransaction();
+
+// Include the batch in the same transaction as your other writes.
+$client->transactWriteItems([
+    'TransactItems' => [...$otherActions, ...$batch->actions()],
+])->resolve();
+$batch->confirmCommitted();
+```
+
+`actions()` returns Async AWS `TransactWriteItem` objects. The actions use
+the same keys and serialized data as `flush()`, with one action per pending id.
+Keep the batch until DynamoDB has resolved the request. While the batch is open,
+repositories sharing the same snapshot store do not skip ordinary saves for
+the affected keys based on cached snapshots.
+
+Only call `confirmCommitted()` after DynamoDB confirms the transaction.
+Confirmation clears the corresponding pending operations, retains managed
+models for matching saves and leaves newer staged changes pending. If the
+transaction is rejected, do not confirm it. You can discard the batch without
+clearing any pending operations. Confirmation and disposal both release the
+affected snapshot keys and invalidate their cached values. Neither sends a
+DynamoDB request. Do not submit overlapping batches or flush the same
+repository while a prepared transaction is in flight.
 
 Example AWS CLI setup:
 

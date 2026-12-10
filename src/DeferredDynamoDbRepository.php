@@ -19,7 +19,7 @@ final class DeferredDynamoDbRepository implements FlushableRepository
     private array $dirty = [];
 
     /**
-     * @var string[]
+     * @var array<string|int, \stdClass>
      */
     private array $removed = [];
 
@@ -34,16 +34,14 @@ final class DeferredDynamoDbRepository implements FlushableRepository
         $id = $data->getId();
 
         $this->dirty[$id] = $this->storage->prepareSave($data);
-        unset($this->managed[$id]);
-
-        $this->removed = array_diff($this->removed, [$id]);
+        unset($this->managed[$id], $this->removed[$id]);
     }
 
     public function find($id): ?Identifiable
     {
         $id = RepositoryId::normalize($id);
 
-        if (in_array($id, $this->removed, true)) {
+        if (isset($this->removed[$id])) {
             return null;
         }
 
@@ -106,11 +104,10 @@ final class DeferredDynamoDbRepository implements FlushableRepository
      */
     private function findMany(array $ids): array
     {
-        $removed    = array_fill_keys($this->removed, true);
         $unresolved = [];
 
         foreach ($ids as $id) {
-            if (isset($removed[$id])) {
+            if (isset($this->removed[$id])) {
                 continue;
             }
 
@@ -134,7 +131,7 @@ final class DeferredDynamoDbRepository implements FlushableRepository
         $models = [];
 
         foreach ($ids as $id) {
-            if (isset($this->managed[$id]) && !isset($removed[$id])) {
+            if (isset($this->managed[$id]) && !isset($this->removed[$id])) {
                 $models[] = $this->managed[$id];
             }
         }
@@ -164,7 +161,7 @@ final class DeferredDynamoDbRepository implements FlushableRepository
         foreach ($this->storage->findAll() as $model) {
             $id = $model->getId();
 
-            if (in_array($id, $this->removed, true)) {
+            if (isset($this->removed[$id])) {
                 continue;
             }
 
@@ -173,7 +170,7 @@ final class DeferredDynamoDbRepository implements FlushableRepository
         }
 
         foreach ($this->dirty as $id => $save) {
-            if (!in_array($id, $this->removed, true)) {
+            if (!isset($this->removed[$id])) {
                 if (!isset($managedBefore[$id])) {
                     $this->managed[$id] = $this->storage->modelFromPreparedSave($save);
                 }
@@ -191,9 +188,51 @@ final class DeferredDynamoDbRepository implements FlushableRepository
 
         unset($this->managed[$id], $this->dirty[$id]);
 
-        if (!in_array($id, $this->removed, true)) {
-            $this->removed[] = $id;
+        $this->removed[$id] = new \stdClass();
+    }
+
+    public function prepareTransaction(): PreparedReadModelTransaction
+    {
+        $removals = $this->removed;
+        $saves    = $this->dirty;
+        $actions  = [];
+        $ids      = [];
+
+        foreach ($removals as $id => $operation) {
+            $actions[] = $this->storage->prepareTransactionRemove((string) $id);
+            $ids[]     = (string) $id;
         }
+
+        foreach ($saves as $save) {
+            $actions[] = $this->storage->prepareTransactionSave($save);
+            $ids[]     = $save->id;
+        }
+
+        $release = $this->storage->suspendWriteSuppression($ids);
+
+        return new PreparedReadModelTransaction($actions, function (bool $committed) use ($removals, $saves, $release): void {
+            $release();
+            if (!$committed) {
+                return;
+            }
+
+            foreach ($removals as $id => $operation) {
+                if (($this->removed[$id] ?? null) === $operation) {
+                    unset($this->removed[$id]);
+                }
+                if (!isset($this->dirty[$id])) {
+                    unset($this->managed[$id]);
+                }
+            }
+
+            foreach ($saves as $id => $save) {
+                if (($this->dirty[$id] ?? null) === $save) {
+                    unset($this->dirty[$id]);
+                } elseif (!isset($this->dirty[$id])) {
+                    unset($this->managed[$id]);
+                }
+            }
+        });
     }
 
     public function flush(): void
@@ -206,14 +245,15 @@ final class DeferredDynamoDbRepository implements FlushableRepository
      */
     public function flushWithContext(array $context): void
     {
-        foreach ($this->removed as $index => $id) {
+        foreach ($this->removed as $key => $operation) {
+            $id = (string) $key;
             try {
                 $this->storage->remove($id);
             } catch (\Throwable $exception) {
                 throw new DeferredFlushFailed(DeferredOperation::REMOVE, $id, $this->storage->table(), $this->storage->name(), $this->storage->readModelClass(), $context, $exception);
             }
 
-            unset($this->removed[$index]);
+            unset($this->removed[$key]);
         }
 
         foreach ($this->dirty as $id => $save) {
@@ -238,12 +278,12 @@ final class DeferredDynamoDbRepository implements FlushableRepository
     {
         $operations = [];
 
-        foreach ($this->removed as $id) {
-            $operations[] = new DeferredOperation(DeferredOperation::REMOVE, $id);
+        foreach ($this->removed as $id => $operation) {
+            $operations[] = new DeferredOperation(DeferredOperation::REMOVE, (string) $id);
         }
 
-        foreach ($this->dirty as $id => $save) {
-            $operations[] = new DeferredOperation(DeferredOperation::SAVE, $id, $this->storage->modelFromPreparedSave($save));
+        foreach ($this->dirty as $save) {
+            $operations[] = new DeferredOperation(DeferredOperation::SAVE, $save->id, $this->storage->modelFromPreparedSave($save));
         }
 
         return $operations;

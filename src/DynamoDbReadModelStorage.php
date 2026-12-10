@@ -6,6 +6,7 @@ namespace chrisjenkinson\DynamoDbReadModel;
 
 use AsyncAws\DynamoDb\DynamoDbClient;
 use AsyncAws\DynamoDb\ValueObject\KeysAndAttributes;
+use AsyncAws\DynamoDb\ValueObject\TransactWriteItem;
 use Broadway\ReadModel\Identifiable;
 use Broadway\Serializer\Serializer;
 use chrisjenkinson\DynamoDbReadModel\Exception\UnexpectedEncodedData;
@@ -85,6 +86,39 @@ final class DynamoDbReadModelStorage
         $this->snapshots->remember($snapshot);
     }
 
+    /**
+     * @internal
+     */
+    public function prepareTransactionSave(PreparedReadModelSave $save): TransactWriteItem
+    {
+        return $this->inputBuilder->buildTransactionPut(
+            $this->table,
+            $this->name,
+            $save->id,
+            $this->jsonEncoder->encode($save->serializedData)
+        );
+    }
+
+    /**
+     * @internal
+     */
+    public function prepareTransactionRemove(string $id): TransactWriteItem
+    {
+        return $this->inputBuilder->buildTransactionDelete($this->table, $this->name, $id);
+    }
+
+    /**
+     * @internal
+     *
+     * @param list<string> $ids
+     *
+     * @return Closure(): void
+     */
+    public function suspendWriteSuppression(array $ids): Closure
+    {
+        return $this->snapshots->suspendWriteSuppression($this->table, $this->name, $this->class, $ids);
+    }
+
     public function find(string $id): ?Identifiable
     {
         $result = $this->client->getItem($this->inputBuilder->buildGetItemInput($this->table, $this->name, $id));
@@ -123,7 +157,7 @@ final class DynamoDbReadModelStorage
             $input          = $this->inputBuilder->buildBatchGetItemInput($this->table, $this->name, $chunk);
             $outstandingIds = $chunk;
 
-            for ($attempt = 1; $attempt <= self::BATCH_ATTEMPTS; ++$attempt) {
+            for ($attempt = 1; ; ++$attempt) {
                 $result        = $this->client->batchGetItem($input);
                 $responseItems = $this->validateResponses($result->getResponses(), $outstandingIds);
 
@@ -150,7 +184,7 @@ final class DynamoDbReadModelStorage
                     break;
                 }
 
-                if (self::BATCH_ATTEMPTS === $attempt) {
+                if ($attempt >= self::BATCH_ATTEMPTS) {
                     throw new BatchGetRetriesExhausted(
                         $this->table,
                         $this->name,
@@ -213,6 +247,14 @@ final class DynamoDbReadModelStorage
     {
         $this->client->deleteItem($this->inputBuilder->buildDeleteItemInput($this->table, $this->name, $id))
             ->resolve();
+        $this->invalidateSnapshot($id);
+    }
+
+    /**
+     * @internal
+     */
+    public function invalidateSnapshot(string $id): void
+    {
         $this->snapshots->forget($this->table, $this->name, $this->class, $id);
     }
 

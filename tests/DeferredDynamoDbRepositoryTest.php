@@ -78,6 +78,30 @@ final class DeferredDynamoDbRepositoryTest extends TestCase
         self::assertSame($first, $second);
     }
 
+    public function test_discarding_receipts_restores_write_suppression_after_the_last_receipt(): void
+    {
+        $client        = $this->createMock(DynamoDbClient::class);
+        $putItemOutput = new PutItemOutput($this->createResponse());
+        $client->expects(self::exactly(3))->method('putItem')->willReturn($putItemOutput);
+
+        $factory   = new DynamoDbRepositoryFactory($client, new SimpleInterfaceSerializer(), 'table', new ReadModelSnapshotStore());
+        $immediate = $factory->create('name', RepositoryTestReadModel::class);
+        $deferred  = $factory->createDeferred('name', RepositoryTestReadModel::class);
+        $model     = new RepositoryTestReadModel('id', 'state', 'foo', []);
+        $immediate->save($model);
+        $deferred->remove('id');
+        $first  = $deferred->prepareTransaction();
+        $second = $deferred->prepareTransaction();
+
+        unset($first);
+        $immediate->save($model);
+        unset($second);
+        $immediate->save($model);
+        $immediate->save($model);
+
+        self::assertEquals([new DeferredOperation(DeferredOperation::REMOVE, 'id')], $deferred->pendingOperations());
+    }
+
     public function test_find_accepts_a_stringable_id(): void
     {
         $client = $this->createMock(DynamoDbClient::class);

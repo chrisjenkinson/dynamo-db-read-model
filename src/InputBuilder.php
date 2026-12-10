@@ -16,6 +16,7 @@ use AsyncAws\DynamoDb\ValueObject\AttributeDefinition;
 use AsyncAws\DynamoDb\ValueObject\AttributeValue;
 use AsyncAws\DynamoDb\ValueObject\KeysAndAttributes;
 use AsyncAws\DynamoDb\ValueObject\KeySchemaElement;
+use AsyncAws\DynamoDb\ValueObject\TransactWriteItem;
 
 final class InputBuilder
 {
@@ -65,32 +66,15 @@ final class InputBuilder
     {
         return new PutItemInput([
             'TableName' => $table,
-            'Item'      => [
-                'Name' => new AttributeValue([
-                    'S' => $name,
-                ]),
-                'Id' => new AttributeValue([
-                    'S' => $id,
-                ]),
-                'Data' => new AttributeValue([
-                    'S' => $encodedData,
-                ]),
-            ],
+            'Item'      => $this->item($name, $id, $encodedData),
         ]);
     }
 
     public function buildGetItemInput(string $table, string $name, string $id): GetItemInput
     {
         return new GetItemInput([
-            'TableName' => $table,
-            'Key'       => [
-                'Name' => new AttributeValue([
-                    'S' => $name,
-                ]),
-                'Id' => new AttributeValue([
-                    'S' => $id,
-                ]),
-            ],
+            'TableName'                => $table,
+            'Key'                      => $this->key($name, $id),
             'ProjectionExpression'     => '#Data',
             'ExpressionAttributeNames' => [
                 '#Data' => 'Data',
@@ -153,14 +137,60 @@ final class InputBuilder
     {
         return new DeleteItemInput([
             'TableName' => $table,
-            'Key'       => [
-                'Name' => new AttributeValue([
-                    'S' => $name,
-                ]),
-                'Id' => new AttributeValue([
-                    'S' => $id,
-                ]),
+            'Key'       => $this->key($name, $id),
+        ]);
+    }
+
+    /**
+     * @internal
+     */
+    public function buildTransactionPut(string $table, string $name, string $id, string $encodedData): TransactWriteItem
+    {
+        return new TransactWriteItem([
+            'Put' => [
+                'TableName' => $table,
+                'Item'      => $this->item($name, $id, $encodedData),
             ],
         ]);
+    }
+
+    /**
+     * @internal
+     */
+    public function buildTransactionDelete(string $table, string $name, string $id): TransactWriteItem
+    {
+        return new TransactWriteItem([
+            'Delete' => [
+                'TableName' => $table,
+                'Key'       => $this->key($name, $id),
+            ],
+        ]);
+    }
+
+    /**
+     * @return array<string, AttributeValue>
+     */
+    private function key(string $name, string $id): array
+    {
+        return [
+            'Name' => new AttributeValue([
+                'S' => $name,
+            ]),
+            'Id' => new AttributeValue([
+                'S' => $id,
+            ]),
+        ];
+    }
+
+    /**
+     * @return array<string, AttributeValue>
+     */
+    private function item(string $name, string $id, string $encodedData): array
+    {
+        return $this->key($name, $id) + [
+            'Data' => new AttributeValue([
+                'S' => $encodedData,
+            ]),
+        ];
     }
 }

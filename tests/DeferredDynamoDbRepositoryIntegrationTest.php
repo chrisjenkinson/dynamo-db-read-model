@@ -6,9 +6,12 @@ namespace chrisjenkinson\DynamoDbReadModel\Tests;
 
 use AsyncAws\Core\Configuration;
 use AsyncAws\DynamoDb\DynamoDbClient;
+use AsyncAws\DynamoDb\Exception\TransactionCanceledException;
 use AsyncAws\DynamoDb\ValueObject\AttributeValue;
+use AsyncAws\DynamoDb\ValueObject\TransactWriteItem;
 use Broadway\ReadModel\Testing\RepositoryTestReadModel;
 use Broadway\Serializer\SimpleInterfaceSerializer;
+use chrisjenkinson\DynamoDbReadModel\DeferredOperation;
 use chrisjenkinson\DynamoDbReadModel\DynamoDbRepositoryFactory;
 use chrisjenkinson\DynamoDbReadModel\DynamoDbTableManager;
 use chrisjenkinson\DynamoDbReadModel\Exception\UnexpectedReadModel;
@@ -102,6 +105,135 @@ final class DeferredDynamoDbRepositoryIntegrationTest extends TestCase
         $this->expectException(UnexpectedReadModel::class);
 
         $factory->createDeferred(self::REPOSITORY_NAME, RepositoryTestReadModel::class)->findAll();
+    }
+
+    public function test_prepared_transaction_keeps_pending_writes_on_rejection_and_invalidates_snapshots_on_commit(): void
+    {
+        $factory   = $this->createFactory();
+        $immediate = $factory->create(self::REPOSITORY_NAME, RepositoryTestReadModel::class);
+        $deferred  = $factory->createDeferred(self::REPOSITORY_NAME, RepositoryTestReadModel::class);
+        $reader    = (new DynamoDbRepositoryFactory($this->createClient(), new SimpleInterfaceSerializer(), self::TABLE_NAME, new ReadModelSnapshotStore()))
+            ->create(self::REPOSITORY_NAME, RepositoryTestReadModel::class);
+        $old     = new RepositoryTestReadModel('changed', 'old state', 'foo', []);
+        $new     = new RepositoryTestReadModel('changed', 'new state', 'foo', []);
+        $removed = new RepositoryTestReadModel('removed', 'remove me', 'foo', []);
+        $immediate->save($old);
+        $immediate->save($removed);
+        $deferred->save($new);
+        $deferred->remove('removed');
+
+        $batch     = $deferred->prepareTransaction();
+        $client    = $this->createClient();
+        $markerKey = [
+            'Name' => new AttributeValue([
+                'S' => 'event-markers',
+            ]),
+            'Id' => new AttributeValue([
+                'S' => 'event',
+            ]),
+        ];
+        self::assertEquals($removed, $immediate->find('removed'));
+
+        try {
+            $client->transactWriteItems([
+                'TransactItems' => [
+                    ...$batch->actions(), new TransactWriteItem([
+                        'Put' => [
+                            'TableName'           => self::TABLE_NAME,
+                            'Item'                => $markerKey,
+                            'ConditionExpression' => 'attribute_exists(Id)',
+                        ],
+                    ])],
+            ])->resolve();
+            self::fail('The marker condition should reject the transaction');
+        } catch (TransactionCanceledException $exception) {
+            self::assertSame('ConditionalCheckFailed', $exception->getCancellationReasons()[2]->getCode());
+        }
+
+        self::assertSame([], $client->getItem([
+            'TableName'      => self::TABLE_NAME,
+            'Key'            => $markerKey,
+            'ConsistentRead' => true,
+        ])->getItem());
+        self::assertEquals($old, $reader->find('changed'));
+        self::assertEquals($removed, $reader->find('removed'));
+        self::assertEquals([
+            new DeferredOperation(DeferredOperation::REMOVE, 'removed'),
+            new DeferredOperation(DeferredOperation::SAVE, 'changed', $new),
+        ], $deferred->pendingOperations());
+
+        $client->transactWriteItems([
+            'TransactItems' => [
+                ...$batch->actions(), new TransactWriteItem([
+                    'Put' => [
+                        'TableName' => self::TABLE_NAME,
+                        'Item'      => $markerKey,
+                    ],
+                ])],
+        ])->resolve();
+        self::assertNotEmpty($client->getItem([
+            'TableName'      => self::TABLE_NAME,
+            'Key'            => $markerKey,
+            'ConsistentRead' => true,
+        ])->getItem());
+        self::assertEquals($new, $reader->find('changed'));
+        self::assertNull($reader->find('removed'));
+
+        $immediate->save($removed);
+        self::assertEquals($removed, $reader->find('removed'));
+        $batch->confirmCommitted();
+        self::assertSame([], $deferred->pendingOperations());
+
+        $immediate->save($old);
+        $immediate->save($removed);
+        self::assertEquals($old, $reader->find('changed'));
+        self::assertEquals($removed, $reader->find('removed'));
+    }
+
+    public function test_confirmation_keeps_the_managed_instance_of_the_committed_save(): void
+    {
+        $deferred = $this->createFactory()->createDeferred(self::REPOSITORY_NAME, RepositoryTestReadModel::class);
+        $deferred->save(new RepositoryTestReadModel('saved', 'new state', 'foo', []));
+        $managed = $deferred->find('saved');
+        self::assertInstanceOf(RepositoryTestReadModel::class, $managed);
+        $batch = $deferred->prepareTransaction();
+
+        $this->createClient()->transactWriteItems([
+            'TransactItems' => $batch->actions(),
+        ])->resolve();
+        $batch->confirmCommitted();
+
+        self::assertSame($managed, $deferred->find('saved'));
+    }
+
+    public function test_confirmation_preserves_a_new_save_and_a_restaged_removal_for_the_same_ids(): void
+    {
+        $factory   = $this->createFactory();
+        $deferred  = $factory->createDeferred(self::REPOSITORY_NAME, RepositoryTestReadModel::class);
+        $immediate = $factory->create(self::REPOSITORY_NAME, RepositoryTestReadModel::class);
+        $saved     = new RepositoryTestReadModel('saved', 'first state', 'foo', []);
+        $new       = new RepositoryTestReadModel('saved', 'new state', 'foo', []);
+        $removed   = new RepositoryTestReadModel('123', 'remove me', 'foo', []);
+        $deferred->save($saved);
+        $deferred->remove('123');
+        $batch = $deferred->prepareTransaction();
+
+        $deferred->save($new);
+        $newerManaged = $deferred->find('saved');
+        self::assertInstanceOf(RepositoryTestReadModel::class, $newerManaged);
+        $deferred->remove('123');
+        $this->createClient()->transactWriteItems([
+            'TransactItems' => $batch->actions(),
+        ])->resolve();
+        $batch->confirmCommitted();
+
+        self::assertEquals($saved, $immediate->find('saved'));
+        self::assertSame($newerManaged, $deferred->find('saved'));
+        self::assertEquals($new, $deferred->find('saved'));
+        $immediate->save($removed);
+        $deferred->flush();
+        self::assertEquals($new, $immediate->find('saved'));
+        self::assertNull($immediate->find('123'));
     }
 
     private function createFactory(): DynamoDbRepositoryFactory
