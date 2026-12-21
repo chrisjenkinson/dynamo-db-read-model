@@ -879,7 +879,7 @@ final class DeferredDynamoDbRepositoryTest extends TestCase
     /**
      * @return iterable<string, array{array<string, mixed>}>
      */
-    public function queryCriteriaWithoutExactLowercaseId(): iterable
+    public static function queryCriteriaWithoutExactLowercaseId(): iterable
     {
         yield 'ordinary field' => [[
             'foo' => 'matched',

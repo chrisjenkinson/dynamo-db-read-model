@@ -8,7 +8,8 @@ A DynamoDB-backed Broadway read model repository.
 composer require chrisjenkinson/dynamo-db-read-model
 ```
 
-The package supports `async-aws/dynamo-db` `^1.3`, `^2.0`, and `^3.0`.
+You can use Broadway `^2.4.0` or `^3.0.0` with `async-aws/dynamo-db` `^1.3`,
+`^2.0`, or `^3.0`. Broadway 3 requires PHP 8.2 or higher.
 
 ## DynamoDB Table
 

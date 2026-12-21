@@ -37,7 +37,7 @@ final class DeferredDynamoDbRepository implements FlushableRepository
         unset($this->managed[$id], $this->removed[$id]);
     }
 
-    public function find($id): ?Identifiable
+    public function find(mixed $id): ?Identifiable
     {
         $id = RepositoryId::normalize($id);
 
@@ -182,7 +182,7 @@ final class DeferredDynamoDbRepository implements FlushableRepository
         return array_values($models);
     }
 
-    public function remove($id): void
+    public function remove(mixed $id): void
     {
         $id = RepositoryId::normalize($id);
 
