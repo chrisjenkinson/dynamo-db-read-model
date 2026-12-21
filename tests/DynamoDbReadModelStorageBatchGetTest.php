@@ -42,9 +42,9 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
                 ->getKeys();
 
             return ['one', 'missing', 'three'] === array_map(static fn (array $key): ?string => $key['Id']->getS(), $keys);
-        }))->willReturn($this->output([
-            $this->item('three'),
-            $this->item('one'),
+        }))->willReturn($this->batchOutput([
+            self::item('three'),
+            self::item('one'),
         ]));
 
         $models = $this->storage($client)
@@ -59,7 +59,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
         $client = $this->createMock(DynamoDbClient::class);
         $client->expects(self::once())->method('batchGetItem')->with(self::callback(
             static fn (BatchGetItemInput $input): bool => 100 === count($input->getRequestItems()['table']->getKeys())
-        ))->willReturn($this->output([]));
+        ))->willReturn($this->batchOutput([]));
 
         self::assertSame([], $this->storage($client)->findMany($ids));
     }
@@ -71,7 +71,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
         $client->expects(self::exactly(2))->method('batchGetItem')->willReturnCallback(function (BatchGetItemInput $input) use (&$sizes): BatchGetItemOutput {
             $sizes[] = count($input->getRequestItems()['table']->getKeys());
 
-            return $this->output([]);
+            return $this->batchOutput([]);
         });
 
         self::assertSame([], $this->storage($client)->findMany($this->ids(101)));
@@ -94,26 +94,26 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     /**
      * @return iterable<string, array{array<string, AttributeValue>, string}>
      */
-    public function invalidBatchItems(): iterable
+    public static function invalidBatchItems(): iterable
     {
         yield 'missing Id' => [[
-            'Data' => $this->stringAttribute('{}'),
+            'Data' => self::stringAttribute('{}'),
         ], 'Expected "Id" to be "string", instead got "null".'];
         yield 'non-string Id' => [[
             'Id' => new AttributeValue([
                 'N' => '1',
             ]),
-            'Data' => $this->stringAttribute('{}'),
+            'Data' => self::stringAttribute('{}'),
         ], 'Expected "Id" to be "string", instead got "null".'];
         yield 'empty Id' => [[
-            'Id'   => $this->stringAttribute(''),
-            'Data' => $this->stringAttribute('{}'),
+            'Id'   => self::stringAttribute(''),
+            'Data' => self::stringAttribute('{}'),
         ], 'Expected "Id" to be "a unique non-empty id outstanding in the current attempt", instead got "string".'];
         yield 'missing Data' => [[
-            'Id' => $this->stringAttribute('id'),
+            'Id' => self::stringAttribute('id'),
         ], 'Expected "Data" to be "string", instead got "null".'];
         yield 'non-string Data' => [[
-            'Id'   => $this->stringAttribute('id'),
+            'Id'   => self::stringAttribute('id'),
             'Data' => new AttributeValue([
                 'N' => '1',
             ]),
@@ -124,13 +124,13 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     {
         $this->expectException(JsonException::class);
 
-        $this->storage($this->clientReturning([$this->rawItem('id', '{')]))->findMany(['id']);
+        $this->storage($this->clientReturning([self::rawItem('id', '{')]))->findMany(['id']);
     }
 
     public function test_rejects_unexpected_serialized_class_before_deserializing(): void
     {
         UnexpectedSerializableReadModel::$deserializeWasCalled = false;
-        $item                                                  = $this->rawItem('id', json_encode([
+        $item                                                  = self::rawItem('id', json_encode([
             'class'   => UnexpectedSerializableReadModel::class,
             'payload' => [
                 'id' => 'id',
@@ -147,7 +147,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
 
     public function test_rejects_non_identifiable_deserialized_model(): void
     {
-        $item = $this->rawItem('id', json_encode([
+        $item = self::rawItem('id', json_encode([
             'class'   => NonIdentifiableSerializableReadModel::class,
             'payload' => [
                 'id' => 'id',
@@ -161,7 +161,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
 
     public function test_rejects_deserialized_model_of_wrong_class(): void
     {
-        $item = $this->rawItem('id', json_encode([
+        $item = self::rawItem('id', json_encode([
             'class'   => UnexpectedSerializableReadModel::class,
             'payload' => [
                 'id' => 'id',
@@ -182,7 +182,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
             RepositoryTestReadModel::class
         ));
 
-        $this->storage($this->clientReturning([$this->item('payload', 'physical')]))->findMany(['physical']);
+        $this->storage($this->clientReturning([self::item('payload', 'physical')]))->findMany(['physical']);
     }
 
     /**
@@ -209,13 +209,13 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     /**
      * @return iterable<string, array{array<string, array<int, array<string, AttributeValue>>>}>
      */
-    public function invalidResponseMaps(): iterable
+    public static function invalidResponseMaps(): iterable
     {
         yield 'wrong table' => [[
-            'other' => [$this->item('one')],
+            'other' => [self::item('one')],
         ]];
         yield 'extra table' => [[
-            'table' => [$this->item('one')],
+            'table' => [self::item('one')],
             'other' => [],
         ]];
     }
@@ -226,7 +226,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
         $this->expectException(UnexpectedEncodedData::class);
 
         try {
-            $this->storage($this->clientReturning([$this->item('unknown')]), snapshots: $snapshots)->findMany(['one']);
+            $this->storage($this->clientReturning([self::item('unknown')]), snapshots: $snapshots)->findMany(['one']);
         } finally {
             self::assertFalse($this->hasSnapshot($snapshots, 'unknown'));
         }
@@ -236,8 +236,8 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     {
         $snapshots = new ReadModelSnapshotStore();
         $client    = $this->clientReturning([
-            $this->item('one'),
-            $this->item('conflicting-payload', 'one'),
+            self::item('one'),
+            self::item('conflicting-payload', 'one'),
         ]);
         $this->expectException(UnexpectedEncodedData::class);
 
@@ -253,8 +253,8 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     {
         $snapshots = new ReadModelSnapshotStore();
         $client    = $this->clientReturning([
-            $this->item('one'),
-            $this->item('one'),
+            self::item('one'),
+            self::item('one'),
         ]);
         $this->expectException(UnexpectedEncodedData::class);
 
@@ -270,8 +270,8 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     {
         $snapshots = new ReadModelSnapshotStore();
         $client    = $this->createMock(DynamoDbClient::class);
-        $client->expects(self::once())->method('batchGetItem')->willReturn($this->output([$this->item('one')], [
-            'table' => $this->keys(['one']),
+        $client->expects(self::once())->method('batchGetItem')->willReturn($this->batchOutput([self::item('one')], [
+            'table' => self::keys(['one']),
         ]));
         $this->expectException(UnexpectedEncodedData::class);
 
@@ -285,12 +285,12 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
 
     public function test_accumulates_processed_responses_and_retries_only_returned_keys(): void
     {
-        $unprocessed = $this->keys(['two']);
+        $unprocessed = self::keys(['two']);
         $outputs     = [
-            $this->output([$this->item('one')], [
+            $this->batchOutput([self::item('one')], [
                 'table' => $unprocessed,
             ]),
-            $this->output([$this->item('two')]),
+            $this->batchOutput([self::item('two')]),
         ];
         $requests = [];
         $client   = $this->createMock(DynamoDbClient::class);
@@ -314,14 +314,14 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     public function test_retry_delay_caps_reset_for_each_chunk_and_there_is_no_delay_after_completion(): void
     {
         $outputs = [
-            $this->output([], [
-                'table' => $this->keys(['id-001']),
+            $this->batchOutput([], [
+                'table' => self::keys(['id-001']),
             ]),
-            $this->output([]),
-            $this->output([], [
-                'table' => $this->keys(['id-101']),
+            $this->batchOutput([]),
+            $this->batchOutput([], [
+                'table' => self::keys(['id-101']),
             ]),
-            $this->output([]),
+            $this->batchOutput([]),
         ];
         $client = $this->createMock(DynamoDbClient::class);
         $client->expects(self::exactly(4))->method('batchGetItem')->willReturnCallback(static function () use (&$outputs): BatchGetItemOutput {
@@ -341,8 +341,8 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     public function test_throws_after_exactly_four_attempts_and_does_not_request_a_later_chunk(): void
     {
         $ids         = $this->ids(101);
-        $unprocessed = $this->keys(['id-002']);
-        $output      = $this->output([], [
+        $unprocessed = self::keys(['id-002']);
+        $output      = $this->batchOutput([], [
             'table' => $unprocessed,
         ]);
         $client = $this->createMock(DynamoDbClient::class);
@@ -371,8 +371,8 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
 
     public function test_exhausted_ids_use_original_chunk_order_rather_than_returned_key_order(): void
     {
-        $output = $this->output([], [
-            'table' => $this->keys(['three', 'one']),
+        $output = $this->batchOutput([], [
+            'table' => self::keys(['three', 'one']),
         ]);
         $client = $this->createMock(DynamoDbClient::class);
         $client->expects(self::exactly(4))->method('batchGetItem')->willReturn($output);
@@ -394,7 +394,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     public function test_rejects_malformed_unprocessed_keys_before_delay_or_another_request(array $unprocessed): void
     {
         $client = $this->createMock(DynamoDbClient::class);
-        $client->expects(self::once())->method('batchGetItem')->willReturn($this->output([], $unprocessed));
+        $client->expects(self::once())->method('batchGetItem')->willReturn($this->batchOutput([], $unprocessed));
         $delayCalled = false;
 
         $this->expectException(UnexpectedEncodedData::class);
@@ -411,14 +411,14 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     /**
      * @return iterable<string, array{array<string, KeysAndAttributes>}>
      */
-    public function malformedUnprocessedKeys(): iterable
+    public static function malformedUnprocessedKeys(): iterable
     {
         yield 'unknown table' => [[
-            'other' => $this->keys(['one']),
+            'other' => self::keys(['one']),
         ]];
         yield 'multiple tables' => [[
-            'table' => $this->keys(['one']),
-            'other' => $this->keys(['two']),
+            'table' => self::keys(['one']),
+            'other' => self::keys(['two']),
         ]];
         yield 'configured table with zero keys' => [[
             'table' => new KeysAndAttributes([
@@ -426,54 +426,54 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
             ]),
         ]];
         yield 'missing Name' => [[
-            'table' => $this->rawKeys([[
-                'Id' => $this->stringAttribute('one'),
+            'table' => self::rawKeys([[
+                'Id' => self::stringAttribute('one'),
             ]]),
         ]];
         yield 'non-string Name' => [[
-            'table' => $this->rawKeys([[
+            'table' => self::rawKeys([[
                 'Name' => new AttributeValue([
                     'N' => '1',
                 ]),
-                'Id' => $this->stringAttribute('one'),
+                'Id' => self::stringAttribute('one'),
             ]]),
         ]];
         yield 'wrong Name' => [[
-            'table' => $this->rawKeys([[
-                'Name' => $this->stringAttribute('other'),
-                'Id'   => $this->stringAttribute('one'),
+            'table' => self::rawKeys([[
+                'Name' => self::stringAttribute('other'),
+                'Id'   => self::stringAttribute('one'),
             ]]),
         ]];
         yield 'missing Id' => [[
-            'table' => $this->rawKeys([[
-                'Name' => $this->stringAttribute('repository'),
+            'table' => self::rawKeys([[
+                'Name' => self::stringAttribute('repository'),
             ]]),
         ]];
         yield 'non-string Id' => [[
-            'table' => $this->rawKeys([[
-                'Name' => $this->stringAttribute('repository'),
+            'table' => self::rawKeys([[
+                'Name' => self::stringAttribute('repository'),
                 'Id'   => new AttributeValue([
                     'N' => '1',
                 ]),
             ]]),
         ]];
         yield 'empty Id' => [[
-            'table' => $this->keys(['']),
+            'table' => self::keys(['']),
         ]];
         yield 'unknown Id' => [[
-            'table' => $this->keys(['unknown']),
+            'table' => self::keys(['unknown']),
         ]];
         yield 'duplicate Id' => [[
-            'table' => $this->keys(['one', 'one']),
+            'table' => self::keys(['one', 'one']),
         ]];
     }
 
     public function test_missing_unprocessed_name_reports_the_malformed_attribute(): void
     {
         $client = $this->createMock(DynamoDbClient::class);
-        $client->expects(self::once())->method('batchGetItem')->willReturn($this->output([], [
-            'table' => $this->rawKeys([[
-                'Id' => $this->stringAttribute('one'),
+        $client->expects(self::once())->method('batchGetItem')->willReturn($this->batchOutput([], [
+            'table' => self::rawKeys([[
+                'Id' => self::stringAttribute('one'),
             ]]),
         ]));
 
@@ -487,9 +487,9 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     public function test_missing_unprocessed_id_reports_the_malformed_attribute(): void
     {
         $client = $this->createMock(DynamoDbClient::class);
-        $client->expects(self::once())->method('batchGetItem')->willReturn($this->output([], [
-            'table' => $this->rawKeys([[
-                'Name' => $this->stringAttribute('repository'),
+        $client->expects(self::once())->method('batchGetItem')->willReturn($this->batchOutput([], [
+            'table' => self::rawKeys([[
+                'Name' => self::stringAttribute('repository'),
             ]]),
         ]));
 
@@ -503,8 +503,8 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     public function test_delay_exceptions_propagate_without_another_request(): void
     {
         $client = $this->createMock(DynamoDbClient::class);
-        $client->expects(self::once())->method('batchGetItem')->willReturn($this->output([], [
-            'table' => $this->keys(['one']),
+        $client->expects(self::once())->method('batchGetItem')->willReturn($this->batchOutput([], [
+            'table' => self::keys(['one']),
         ]));
         $expected = new \RuntimeException('delay failed');
 
@@ -523,18 +523,18 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
         $firstChunk  = $this->ids(100);
         $secondChunk = ['id-101'];
         $outputs     = [
-            $this->output([$this->item('id-001')]),
-            $this->output([], [
-                'table' => $this->keys($secondChunk),
+            $this->batchOutput([self::item('id-001')]),
+            $this->batchOutput([], [
+                'table' => self::keys($secondChunk),
             ]),
-            $this->output([], [
-                'table' => $this->keys($secondChunk),
+            $this->batchOutput([], [
+                'table' => self::keys($secondChunk),
             ]),
-            $this->output([], [
-                'table' => $this->keys($secondChunk),
+            $this->batchOutput([], [
+                'table' => self::keys($secondChunk),
             ]),
-            $this->output([], [
-                'table' => $this->keys($secondChunk),
+            $this->batchOutput([], [
+                'table' => self::keys($secondChunk),
             ]),
         ];
         $client = $this->createMock(DynamoDbClient::class);
@@ -560,11 +560,11 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     public function test_retries_validate_against_only_the_previous_attempts_outstanding_ids(): void
     {
         $outputs = [
-            $this->output([], [
-                'table' => $this->keys(['two']),
+            $this->batchOutput([], [
+                'table' => self::keys(['two']),
             ]),
-            $this->output([], [
-                'table' => $this->keys(['one']),
+            $this->batchOutput([], [
+                'table' => self::keys(['one']),
             ]),
         ];
         $client = $this->createMock(DynamoDbClient::class);
@@ -591,7 +591,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     private function clientReturning(array $items): DynamoDbClient
     {
         $client = $this->createMock(DynamoDbClient::class);
-        $client->expects(self::once())->method('batchGetItem')->willReturn($this->output($items));
+        $client->expects(self::once())->method('batchGetItem')->willReturn($this->batchOutput($items));
 
         return $client;
     }
@@ -600,7 +600,7 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
      * @param array<int, array<string, AttributeValue>> $items
      * @param array<string, KeysAndAttributes>          $unprocessed
      */
-    private function output(array $items, array $unprocessed = []): BatchGetItemOutput
+    private function batchOutput(array $items, array $unprocessed = []): BatchGetItemOutput
     {
         return $this->outputMap([] === $items ? [] : [
             'table' => $items,
@@ -638,25 +638,25 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     /**
      * @return array<string, AttributeValue>
      */
-    private function item(string $payloadId, ?string $physicalId = null): array
+    private static function item(string $payloadId, ?string $physicalId = null): array
     {
         $model = new RepositoryTestReadModel($payloadId, 'name', 'foo', []);
 
-        return $this->rawItem($physicalId ?? $payloadId, (new JsonEncoder())->encode((new SimpleInterfaceSerializer())->serialize($model)));
+        return self::rawItem($physicalId ?? $payloadId, (new JsonEncoder())->encode((new SimpleInterfaceSerializer())->serialize($model)));
     }
 
     /**
      * @return array<string, AttributeValue>
      */
-    private function rawItem(string $physicalId, string $data): array
+    private static function rawItem(string $physicalId, string $data): array
     {
         return [
-            'Id'   => $this->stringAttribute($physicalId),
-            'Data' => $this->stringAttribute($data),
+            'Id'   => self::stringAttribute($physicalId),
+            'Data' => self::stringAttribute($data),
         ];
     }
 
-    private function stringAttribute(string $value): AttributeValue
+    private static function stringAttribute(string $value): AttributeValue
     {
         return new AttributeValue([
             'S' => $value,
@@ -666,18 +666,18 @@ final class DynamoDbReadModelStorageBatchGetTest extends TestCase
     /**
      * @param list<string> $ids
      */
-    private function keys(array $ids): KeysAndAttributes
+    private static function keys(array $ids): KeysAndAttributes
     {
-        return $this->rawKeys(array_map(fn (string $id): array => [
-            'Name' => $this->stringAttribute('repository'),
-            'Id'   => $this->stringAttribute($id),
+        return self::rawKeys(array_map(static fn (string $id): array => [
+            'Name' => self::stringAttribute('repository'),
+            'Id'   => self::stringAttribute($id),
         ], $ids));
     }
 
     /**
      * @param array<int, array<string, AttributeValue>> $keys
      */
-    private function rawKeys(array $keys): KeysAndAttributes
+    private static function rawKeys(array $keys): KeysAndAttributes
     {
         return new KeysAndAttributes([
             'Keys' => $keys,

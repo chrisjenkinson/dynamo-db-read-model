@@ -20,7 +20,7 @@ final class DynamoDbRepository implements Repository
         $this->storage->save($this->storage->prepareSave($data));
     }
 
-    public function find($id): ?Identifiable
+    public function find(mixed $id): ?Identifiable
     {
         return $this->storage->find(RepositoryId::normalize($id));
     }
@@ -79,7 +79,7 @@ final class DynamoDbRepository implements Repository
         return $this->storage->findAll();
     }
 
-    public function remove($id): void
+    public function remove(mixed $id): void
     {
         $this->storage->remove(RepositoryId::normalize($id));
     }

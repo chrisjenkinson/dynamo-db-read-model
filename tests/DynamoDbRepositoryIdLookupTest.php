@@ -136,7 +136,7 @@ final class DynamoDbRepositoryIdLookupTest extends TestCase
     /**
      * @return iterable<string, array{string}>
      */
-    public function legacyIdFieldNames(): iterable
+    public static function legacyIdFieldNames(): iterable
     {
         yield 'Id' => ['Id'];
         yield 'ID' => ['ID'];
